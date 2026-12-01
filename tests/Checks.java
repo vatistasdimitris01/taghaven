@@ -2,6 +2,8 @@ package io.taghaven.protect;
 import java.util.*;
 public class Checks {
  static void yes(boolean a,String why){if(!a)throw new AssertionError(why);}
+ interface IoCheck{void run()throws java.io.IOException;}
+ static void refuses(IoCheck action,String why)throws Exception{try{action.run();}catch(java.io.IOException expected){return;}throw new AssertionError(why);}
  public static void main(String[] args)throws Exception{
     byte[] q=DnsWire.query("test.example",0x2e20);DnsWire.Q z=DnsWire.question(q);
     yes(z!=null&&z.host.equals("test.example")&&z.type==1&&z.cls==1,"parse query");
@@ -42,6 +44,27 @@ public class Checks {
     yes(TagCode.action(true,false,true,5000)==TagCode.LOCKED,"strict blocks stop");
     yes(TagCode.action(true,false,true,0)==TagCode.STOP,"same tag stops after expiry");
     yes(TagCode.action(true,true,true,0)==TagCode.WAIT&&TagCode.action(true,false,false,0)==TagCode.WAIT,"no toggle during transition or without proof");
-    System.out.println("DNS, commitment, NFC-code authentication and one-tag action checks passed.");
+    byte[] hdr=new byte[16];hdr[12]=(byte)0xe1;hdr[13]=0x10;hdr[14]=0x12;
+    byte[] ver={0,4,4,2,1,0,0x0f,3};
+    yes(Type2Layout.limit(ver)==144&&Type2Layout.capacity(hdr,144,true)==144,"verified NTAG213 bounds");
+    ver[6]=0x11;yes(Type2Layout.limit(ver)==496,"NTAG215 bounds");
+    ver[6]=0x13;yes(Type2Layout.limit(ver)==872,"NTAG216 bounds");
+    ver[1]=5;yes(Type2Layout.limit(ver)==0,"unknown manufacturer rejected");
+    byte[] layout=new byte[144];
+    yes(Type2Layout.message(layout)==null,"all-zero NDEF data is blank");
+    layout[0]=3;layout[2]=(byte)0xfe;
+    yes(Type2Layout.message(layout)==null,"empty NDEF TLV is blank");
+    byte[] ndef=new byte[82];new Random(2).nextBytes(ndef);
+    byte[] framed=Type2Layout.frame(ndef,144);
+    yes(framed.length%4==0&&Arrays.equals(ndef,Type2Layout.message(Arrays.copyOf(framed,144))),"NDEF page padding and readback");
+    byte[] otherLayout=layout.clone();otherLayout[20]=7;
+    refuses(()->Type2Layout.message(otherLayout),"unrecognized trailing data must never be overwritten");
+    hdr[15]=15;
+    refuses(()->Type2Layout.capacity(hdr,144,true),"read-only capability container rejects writes");
+    yes(Type2Layout.capacity(hdr,144,false)==144,"read-only sticker can still be read");
+    hdr[15]=0;hdr[14]=(byte)0xff;
+    refuses(()->Type2Layout.capacity(hdr,144,true),"invalid capacity cannot reach lock or config memory");
+    refuses(()->Type2Layout.frame(ndef,80),"insufficient memory rejects before first write");
+    System.out.println("DNS, commitment, NFC-code authentication and one-tag action and Type 2 layout checks passed.");
  }
 }

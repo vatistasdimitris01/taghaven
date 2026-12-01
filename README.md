@@ -27,7 +27,7 @@ If the tag is lost or you urgently need unfiltered network access: open **Androi
 
 ## Tag security
 
-Registration requires explicit confirmation. The phone generates a random 128-bit token and writes an app-specific MIME-type NFC record holding only AES-256-GCM ciphertext and a nonce. The AES key remains in the Android Keystore. The envelope is bound to the physical tag UID, and the phone retains only a hash of the registered token. Re-pairing invalidates the previous credential. Android's NDEF read/write interface handles NFC Forum Type 2 tags (including writable NTAG213/215/216); the app does not need a separate chip-version command. Each foreground scanner session accepts one verified tap. There is no public NFC deep-link that can toggle protection. NTAG21x tags are not hardware security keys: a device emulating both the UID and the stored NFC record can impersonate a paired tag. Do not share tags used as control keys.
+Registration requires explicit confirmation. The phone generates a random 128-bit token and writes an app-specific MIME-type NFC record holding only AES-256-GCM ciphertext and a nonce. The AES key remains in the Android Keystore. The envelope is bound to the physical tag UID, and the phone retains only a hash of the registered token. Re-pairing invalidates the previous credential. Taghaven uses Android’s NDEF read/write interface first. When Android only exposes NFC-A, it can recognize NTAG213/215/216 directly and write the same NDEF record to an empty sticker with a standard writable capability container. This fallback refuses unknown chips, locked tags, nonstandard layouts, and existing data; it never rewrites the capability container or lock/config pages. A sticker without the standard formatting still needs an NDEF-capable formatter or a replacement. Each foreground scanner session accepts one verified tap. There is no public NFC deep-link that can toggle protection. NTAG21x tags are not hardware security keys: a device emulating both the UID and the stored NFC record can impersonate a paired tag. Do not share tags used as control keys.
 
 ## Build and verify
 
@@ -44,6 +44,6 @@ The bundled adult-domain list is the [StevenBlack/hosts porn-only extension](htt
 
 ## Release status
 
-[Download Taghaven 0.2.0 for Android](https://github.com/vatistasdimitris01/taghaven/releases/download/v0.2.0/Taghaven-0.2.0.apk).
+[Download Taghaven 0.2.1 for Android](https://github.com/vatistasdimitris01/taghaven/releases/download/v0.2.1/Taghaven-0.2.1.apk).
 
 This is a test build. The APK signature and host-side DNS, NFC-code and commitment checks passed. Physical NFC enrollment and filtering through an Android VPN must still be tested on your phone before relying on this app.

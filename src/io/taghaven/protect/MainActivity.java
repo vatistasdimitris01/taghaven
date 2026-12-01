@@ -84,7 +84,7 @@ public final class MainActivity extends Activity {
     }
     void listen(){if(nfc==null||!foreground)return;try{if(!nfc.isEnabled()){reader=false;return;}if(reader)return;
         Bundle b=new Bundle();b.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY,200);
-        nfc.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NFC_B|NfcAdapter.FLAG_READER_NFC_F|NfcAdapter.FLAG_READER_NFC_V|NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,b);reader=true;
+        nfc.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,b);reader=true;
     }catch(Exception e){reader=false;}}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     String runtime(){if(FilterVpn.ON.equals(FilterVpn.state)&&!FilterVpn.currentOn())return FilterVpn.ISSUE;return FilterVpn.state;}

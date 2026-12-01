@@ -70,7 +70,13 @@ final class TagKeys {
             if(!Arrays.equals(data,payload(x.getNdefMessage())))throw new IOException("Could not verify the tag write. Hold the tag steady and try again.");
         }return new Pairing(id,data,hash,false);}
         NdefFormatable f=NdefFormatable.get(t);
-        if(f==null)throw new IOException("Android can see the tag but can’t write NDEF to it. Try a blank, NDEF-formatted NFC tag.");
+        if(f==null){
+            try(Type2Tag raw=new Type2Tag(t,true)){
+                raw.writeBlank(m);
+                if(!Arrays.equals(data,payload(raw.read())))throw new IOException("Could not verify the tag write. Hold the tag steady and try again.");
+            }
+            return new Pairing(id,data,hash,false);
+        }
         try(NdefFormatable x=f){x.connect();x.format(m);}
         catch(FormatException e){throw new IOException("Android couldn’t format this tag. It may be locked or incompatible. Try a writable, NDEF-formatted tag.",e);}
         // The Tag obtained during formatting has no Ndef technology; verify on a fresh discovery.
@@ -90,7 +96,12 @@ final class TagKeys {
         Ndef n=ndef(t);
         if(n==null){
             if(NdefFormatable.get(t)!=null)throw new IOException("This tag isn’t formatted yet. Register it in Settings → Protection tag.");
-            throw new IOException("Android detected the tag but couldn’t read its NFC data. If it’s new, try an NDEF-formatted tag.");
+            try(Type2Tag raw=new Type2Tag(t,false)){
+                byte[] data=payload(raw.read());
+                if(data==null)throw new IOException("No Taghaven code found. Register a blank, writable sticker first.");
+                authenticate(id,role,data);
+            }
+            return;
         }
         byte[] data;try(Ndef x=n){
             x.connect();NdefMessage m=x.getNdefMessage();data=payload(m);
@@ -100,6 +111,9 @@ final class TagKeys {
                 throw new IOException("This tag has other NFC data. Use your registered protection tag.");
             }
         }
+        authenticate(id,role,data);
+    }
+    void authenticate(byte[] id,int role,byte[] data)throws Exception{
         if(!enc(id).equals(store.p.getString("uid"+role,""))||
             !TagCode.matches(key(false),id,role,data,dec(store.p.getString("hash"+role,""))))
             throw new IOException("This Taghaven code isn’t registered on this phone.");
