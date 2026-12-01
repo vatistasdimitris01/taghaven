@@ -11,7 +11,8 @@ import java.util.*;
 import javax.crypto.*;
 
 final class TagKeys {
-    static final byte[] MIME="application/vnd.io.taghaven.key".getBytes(StandardCharsets.US_ASCII);
+    static final String MIME_TYPE="application/vnd.io.taghaven.key";
+    static final byte[] MIME=MIME_TYPE.getBytes(StandardCharsets.US_ASCII);
     static final String ALIAS="taghaven_nfc_v1"; // Retain the original Keystore key for upgrades.
     static final SecureRandom RNG=new SecureRandom();
     final Store store;
@@ -35,6 +36,21 @@ final class TagKeys {
     void checkCompatibility(Tag tag)throws IOException{
         if(!TagIdentifier.matches(compatibilityId(tag),dec(store.p.getString(UID_PAIR,""))))
             throw new IOException("This isn’t the tag registered on this phone.");
+    }
+    boolean matchesRegisteredId(Tag tag){
+        try{
+            if(compatibility()){checkCompatibility(tag);return true;}
+            byte[] id=uid(tag);
+            return id!=null&&enc(id).equals(store.p.getString("uid"+role(),""));
+        }catch(IOException|RuntimeException e){return false;}
+    }
+    void checkLiveCompatibility(Tag tag)throws IOException{
+        checkCompatibility(tag);
+        // Intent extras select a candidate, not proof a tag is on the reader.
+        try(NfcA tech=NfcA.get(tag)){
+            tech.connect();
+            if(!tech.isConnected())throw new IOException("The tag is no longer in range.");
+        }
     }
     String label(){return compatibility()?"Registered · tag ID only":has()?(role()==TagCode.LEGACY_ON?"Registered · original ON tag":"Registered · ON & OFF"):"Not registered";}
     static byte[] uid(Tag tag){byte[] id=tag.getId();return NfcA.get(tag)!=null&&id!=null&&id.length==7?id:null;}

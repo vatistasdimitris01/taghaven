@@ -2,6 +2,7 @@ package io.taghaven.protect;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.content.res.ColorStateList;
@@ -21,9 +22,12 @@ public final class MainActivity extends Activity {
     LinearLayout root,content; TextView status,sub,bar,seen,level,clock; CalendarView calendar; Glyph badge;
     Dialog sheet; TextView scanTitle,scanBody;
     volatile boolean foreground;
+    volatile int pauseGeneration;
     boolean reader,updating,vpnConsent,stopConsent,manage=false;
     volatile Scan scan;
-    volatile long lastAccepted;
+    static volatile long lastAccepted=-1200;
+    Intent pendingNfc;
+
     static final class Scan {
         final boolean pairing,compatibility;
         volatile byte[] firstId;
@@ -35,10 +39,39 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b){super.onCreate(b);store=new Store(this);keys=new TagKeys(store);nfc=NfcAdapter.getDefaultAdapter(this);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(0);
-        home();
+        home();syncTagIdDispatch();
+        if(b==null)receiveNfc(getIntent());
     }
-    @Override protected void onResume(){super.onResume();foreground=true;listen();ui.removeCallbacks(refresh);ui.post(refresh);}
-    @Override protected void onPause(){foreground=false;reader=false;if(nfc!=null)try{nfc.disableReaderMode(this);}catch(Exception ignored){}ui.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);receiveNfc(intent);}
+    @Override protected void onResume(){super.onResume();foreground=true;consumeNfc();listen();ui.removeCallbacks(refresh);ui.post(refresh);}
+    @Override protected void onPause(){foreground=false;pauseGeneration++;pendingNfc=null;stopReader();ui.removeCallbacks(refresh);super.onPause();}
+    void syncTagIdDispatch(){
+        ComponentName alias=new ComponentName(this,getPackageName()+".TagIdDispatch");
+        PackageManager pm=getPackageManager();
+        int wanted=keys.compatibility()?PackageManager.COMPONENT_ENABLED_STATE_ENABLED:PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+        if(pm.getComponentEnabledSetting(alias)!=wanted)pm.setComponentEnabledSetting(alias,wanted,PackageManager.DONT_KILL_APP);
+    }
+    void receiveNfc(Intent intent){
+        if(intent==null)return;
+        boolean compat=keys.compatibility();
+        String action=intent.getAction();
+        boolean match=compat?NfcAdapter.ACTION_TECH_DISCOVERED.equals(action):
+            NfcAdapter.ACTION_NDEF_DISCOVERED.equals(action)&&TagKeys.MIME_TYPE.equals(intent.getType());
+        if(!match||!keys.has())return;
+        pendingNfc=intent;
+        if(foreground)consumeNfc();
+    }
+    @SuppressWarnings("deprecation")
+    void consumeNfc(){
+        Intent intent=pendingNfc;pendingNfc=null;
+        if(intent==null||scan!=null||screenLock().isKeyguardLocked())return;
+        final Tag tag;
+        try{tag=intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);}
+        catch(RuntimeException malformed){return;}
+        if(tag==null)return;
+        if(!keys.matchesRegisteredId(tag)){toast("This isn’t the tag registered on this phone.");return;}
+        new Thread(()->scanTag(tag,true),"taghaven-nfc-dispatch").start();
+    }
     @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);super.onDestroy();}
     int d(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -84,7 +117,8 @@ public final class MainActivity extends Activity {
         add(labels,txt("Protection tag",15,FG,true),-2);gap(labels,4);add(labels,txt(keys.label(),12,MUTED,false),-2);
         TextView pill=txt(keys.has()?"ON & OFF":"Set up",11,PALE,true);pad(pill,9,6,9,6);pill.setBackground(shape(0xff0e243a,13,0));line.addView(pill);line.setOnClickListener(v->scanOrPair());add(p,line,-2);
     }
-    void listen(){if(nfc==null||!foreground)return;try{if(!nfc.isEnabled()){reader=false;return;}if(reader)return;
+    void stopReader(){if(reader&&nfc!=null)try{nfc.disableReaderMode(this);}catch(Exception ignored){}reader=false;}
+    void listen(){if(nfc==null||!foreground)return;if(scan==null){stopReader();return;}try{if(!nfc.isEnabled()){reader=false;return;}if(reader)return;
         Bundle b=new Bundle();b.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY,200);
         nfc.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,b);reader=true;
     }catch(Exception e){reader=false;}}
@@ -126,14 +160,19 @@ public final class MainActivity extends Activity {
         scanBody=txt(pairing?(compatibility?"Hold one sticker against the back of your phone. You’ll scan it twice; nothing is written.":"Hold a blank writable NFC tag against the back of your phone."):"Lift your tag if it’s already touching, then hold it against the back of your phone.",15,MUTED,false);scanBody.setGravity(Gravity.CENTER);scanBody.setLineSpacing(d(3),1);add(panel,scanBody,-2);gap(panel,23);
         TextView wait=txt("●   Waiting for NFC",13,PALE,true);wait.setGravity(Gravity.CENTER);add(panel,wait,27);gap(panel,7);
         q.setContentView(panel);Window w=q.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.68f);}
-        q.setOnDismissListener(z->{if(sheet==q){sheet=null;if(scan==session)scan=null;}});q.show();if(w!=null){w.setLayout(-1,-2);w.setNavigationBarColor(BG);}
+        q.setOnDismissListener(z->{if(sheet==q){sheet=null;if(scan==session)scan=null;listen();}});q.show();if(w!=null){w.setLayout(-1,-2);w.setNavigationBarColor(BG);}
         listen();if(!reader)scanError("Could not start the NFC reader. Check that NFC is on, then reopen the scanner.");
         else ui.postDelayed(()->{if(scan==session&&!session.detected&&sheet==q)scanBody.setText("No tag detected yet. Hold one sticker at the NFC spot on the back of your phone. Keep other tags and metal away.");},5000);
     }
     void scanError(String msg){if(sheet!=null){scanBody.setText(msg+"\nLift the tag and try again.");}else toast(msg);}
-    void tag(Tag t){
-        Scan session=scan;
-        if(!foreground||session==null||!session.pairing&&SystemClock.elapsedRealtime()<lastAccepted+1200||!reading.compareAndSet(false,true))return;
+    void tag(Tag t){scanTag(t,false);}
+    void scanTag(Tag t,boolean dispatched){
+        int generation=pauseGeneration;
+        Scan open=scan;
+        if(!foreground||screenLock().isKeyguardLocked()||(dispatched?open!=null:open==null))return;
+        if(open==null&&!keys.matchesRegisteredId(t))return;
+        Scan session=open==null?new Scan(false,keys.compatibility()):open;
+        if((!session.pairing&&SystemClock.elapsedRealtime()<lastAccepted+1200)||!reading.compareAndSet(false,true))return;
         session.detected=true;
         // Android invokes the reader callback off the UI thread. Read/write the discovered tag
         // now; avoid handing the tag through the UI queue and reconnecting with another tech.
@@ -146,26 +185,32 @@ public final class MainActivity extends Activity {
                     if(session.firstId==null){session.firstId=id;session.firstTap=SystemClock.elapsedRealtime();again=true;}
                     else if(SystemClock.elapsedRealtime()-session.firstTap<750){again=true;}
                     else if(!TagIdentifier.repeats(session.firstId,id))throw new java.io.IOException("The two scans didn’t match. Tap the first sticker again, or cancel and restart pairing.");
-                }else keys.checkCompatibility(t);
+                }else if(dispatched)keys.checkLiveCompatibility(t);
+                else keys.checkCompatibility(t);
             }else if(session.pairing){
                 if(session.pending==null){pair=keys.write(t);again=pair.rescan;if(again)session.pending=pair;}
                 else{pair=session.pending;keys.verify(t,pair);}
             }else keys.check(t);
         }catch(TagLostException e){error="The tag moved out of range. Hold it steady for longer.";}
         catch(Exception e){error=e instanceof java.io.IOException&&e.getMessage()!=null?e.getMessage():"Could not read or verify the Taghaven code.";}
+        // Avoid a held tag being redispatched when the scanner closes or Android switches modes.
+        if(error==null&&!again&&nfc!=null)try{nfc.ignore(t,700,null,null);}catch(RuntimeException ignored){}
         final String failure=error;final boolean rescan=again;final TagKeys.Pairing verified=pair;
         ui.post(()->{try{
-            if(scan!=session||!foreground)return;
-            if(failure!=null){store.log(session.pairing?"Registration incomplete":"Tag rejected");scanError(failure);return;}
+            if(scan!=open||generation!=pauseGeneration||!foreground||screenLock().isKeyguardLocked())return;
+            if(failure!=null){
+                store.log(session.pairing?"Registration incomplete":"Tag rejected");
+                scanError(dispatched?"Couldn’t verify this tap. Tap Scan NFC tag, then lift and tap your registered tag again.":failure);return;
+            }
             if(rescan){scanBody.setText(session.compatibility?"Lift the sticker, wait a moment, then tap it again to confirm its ID.":"Code written. Lift the same tag and tap it again to verify registration.");return;}
             if(session.pairing){
                 if(locked()){scanError("Stop protection before changing the tag.");return;}
                 try{if(session.compatibility)keys.saveCompatibility(session.firstId);else keys.save(verified);}catch(java.io.IOException e){scanError(e.getMessage());return;}
-                store.log("Protection tag registered");
+                syncTagIdDispatch();store.log("Protection tag registered");
             }
             lastAccepted=SystemClock.elapsedRealtime();scan=null;if(sheet!=null)sheet.dismiss();
             if(session.pairing){toast("One tag registered for ON and OFF.");if(manage)settings();else home();}
-            else toggleProtection(session.compatibility);
+            else {if(dispatched&&manage)home();toggleProtection(session.compatibility);}
         }finally{reading.set(false);}});
     }
     void toggleProtection(boolean compatibility){
