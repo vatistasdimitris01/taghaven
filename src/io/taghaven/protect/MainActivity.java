@@ -20,15 +20,23 @@ public final class MainActivity extends Activity {
     Store store;TagKeys keys;NfcAdapter nfc;
     LinearLayout root,content; TextView status,sub,bar,seen,level,clock; CalendarView calendar; Glyph badge;
     Dialog sheet; TextView scanTitle,scanBody;
-    boolean foreground,reader,register,updating,vpnConsent;int selected=0,generation;
-    long lastScan=0;boolean manage=false;
+    volatile boolean foreground;
+    boolean reader,updating,vpnConsent,manage=false;
+    volatile Scan scan;
+    volatile long lastAccepted;
+    static final class Scan {
+        final boolean pairing;
+        volatile TagKeys.Pairing pending;
+        volatile boolean detected;
+        Scan(boolean pairing){this.pairing=pairing;}
+    }
 
     @Override public void onCreate(Bundle b){super.onCreate(b);store=new Store(this);keys=new TagKeys(store);nfc=NfcAdapter.getDefaultAdapter(this);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(0);
         home();
     }
     @Override protected void onResume(){super.onResume();foreground=true;listen();ui.removeCallbacks(refresh);ui.post(refresh);}
-    @Override protected void onPause(){foreground=false;reader=false;generation++;if(nfc!=null)try{nfc.disableReaderMode(this);}catch(Exception ignored){}ui.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){foreground=false;reader=false;if(nfc!=null)try{nfc.disableReaderMode(this);}catch(Exception ignored){}ui.removeCallbacks(refresh);super.onPause();}
     @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);super.onDestroy();}
     int d(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -59,24 +67,24 @@ public final class MainActivity extends Activity {
         for(int i=0;i<4;i++){View dot=new View(this);dot.setBackground(shape(legendC[i],3,0));LinearLayout.LayoutParams z=new LinearLayout.LayoutParams(d(7),d(7));z.leftMargin=d(6);z.rightMargin=d(3);topline.addView(dot,z);topline.addView(txt(legend[i],9,MUTED,false));}
         add(chart,topline,-2);gap(chart,7);
         calendar=new CalendarView();add(chart,calendar,-2);add(content,chart,-2);gap(content,22);
-        label("Physical keys");LinearLayout tags=col();tags.setBackground(shape(BG,24,EDGE));
-        keyRow(tags,TagKeys.ON);rule(tags);keyRow(tags,TagKeys.OFF);add(content,tags,-2);
+        label("Physical key");LinearLayout tags=col();tags.setBackground(shape(BG,24,EDGE));
+        keyRow(tags);add(content,tags,-2);
         gap(content,20);label("Protection details");LinearLayout details=col();details.setBackground(shape(BG,24,EDGE));pad(details,14,3,14,3);
         level=detailRow(details,"Protection level","");rule(details);seen=detailRow(details,"Last NFC interaction","");rule(details);detailRow(details,"Filter database",store.database());add(content,details,-2);
         gap(root,4);
         LinearLayout launcher=row();launcher.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff0756c6,0xff0788ff}),shape(0xffffffff,23,0)));
         ((GradientDrawable)((RippleDrawable)launcher.getBackground()).getDrawable(0)).setCornerRadius(d(23));pad(launcher,15,5,15,5);Glyph mini=new Glyph(true);launcher.addView(mini,new LinearLayout.LayoutParams(d(32),d(36)));
-        bar=txt("Scan NFC tag",16,FG,true);pad(bar,10,0,4,0);weight(launcher,bar);launcher.addView(txt("›",26,FG,false));launcher.setContentDescription("Scan NFC tag");launcher.setOnClickListener(v->openScan(0,false));add(root,launcher,59);
+        bar=txt("Scan NFC tag",16,FG,true);pad(bar,10,0,4,0);weight(launcher,bar);launcher.addView(txt("›",26,FG,false));launcher.setContentDescription("Scan NFC tag");launcher.setOnClickListener(v->scanOrPair());add(root,launcher,59);
         updateHome();
     }
     TextView detailRow(LinearLayout p,String l,String v){LinearLayout r=row();pad(r,0,12,0,12);TextView a=txt(l,13,MUTED,false);weight(r,a);TextView b=txt(v,13,FG,false);b.setMaxWidth(d(205));b.setGravity(Gravity.END);r.addView(b);add(p,r,-2);return b;}
-    void keyRow(LinearLayout p,int r){LinearLayout line=row();pad(line,12,11,12,11);Glyph g=new Glyph(true);line.addView(g,new LinearLayout.LayoutParams(d(34),d(34)));LinearLayout labels=col();pad(labels,9,0,3,0);weight(line,labels);
-        add(labels,txt(r==TagKeys.ON?"Activation tag":"Deactivation tag",15,FG,true),-2);gap(labels,4);add(labels,txt(keys.label(r),12,MUTED,false),-2);
-        TextView pill=txt(keys.has(r)?TagKeys.role(r):"Set up",11,PALE,true);pad(pill,9,6,9,6);pill.setBackground(shape(0xff0e243a,13,0));line.addView(pill);line.setOnClickListener(v->{if(!keys.has(r))confirmPair(r);else openScan(r,false);});add(p,line,-2);
+    void keyRow(LinearLayout p){LinearLayout line=row();pad(line,12,11,12,11);Glyph g=new Glyph(true);line.addView(g,new LinearLayout.LayoutParams(d(34),d(34)));LinearLayout labels=col();pad(labels,9,0,3,0);weight(line,labels);
+        add(labels,txt("Protection tag",15,FG,true),-2);gap(labels,4);add(labels,txt(keys.label(),12,MUTED,false),-2);
+        TextView pill=txt(keys.has()?"ON & OFF":"Set up",11,PALE,true);pad(pill,9,6,9,6);pill.setBackground(shape(0xff0e243a,13,0));line.addView(pill);line.setOnClickListener(v->scanOrPair());add(p,line,-2);
     }
-    void listen(){if(nfc==null||!foreground||reader)return;try{if(!nfc.isEnabled())return;
-        Bundle b=new Bundle();b.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY,250);
-        reader=true;nfc.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,b);
+    void listen(){if(nfc==null||!foreground)return;try{if(!nfc.isEnabled()){reader=false;return;}if(reader)return;
+        Bundle b=new Bundle();b.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY,200);
+        nfc.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NFC_B|NfcAdapter.FLAG_READER_NFC_F|NfcAdapter.FLAG_READER_NFC_V|NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,b);reader=true;
     }catch(Exception e){reader=false;}}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     String runtime(){if(FilterVpn.ON.equals(FilterVpn.state)&&!FilterVpn.currentOn())return FilterVpn.ISSUE;return FilterVpn.state;}
@@ -89,59 +97,70 @@ public final class MainActivity extends Activity {
         seen.setText(store.interaction());level.setText(store.levelName()+(left>0?" · Strict":""));calendar.refreshCells();
     }
     final Runnable refresh=new Runnable(){public void run(){if(!foreground)return;listen();updateHome();ui.postDelayed(this,1000);}};
-    boolean locked(){return store.left()>0||FilterVpn.running;}
-    void confirmPair(int r){
-        if(locked()){toast("Stop protection before changing tags.");return;}
-        new AlertDialog.Builder(this).setTitle("Register "+TagKeys.role(r)+" tag?").setMessage("Use a blank, writable NTAG213, NTAG215 or NTAG216. Taghaven writes an encrypted key to it. "+(keys.has(r)?"The previously registered tag for this role will stop working.":"Use a different tag for each role."))
-            .setNegativeButton("Cancel",null).setPositiveButton("Continue",(dia,w)->openScan(r,true)).show();
+    boolean locked(){return store.left()>0||FilterVpn.running||FilterVpn.busy()||vpnConsent;}
+    void scanOrPair(){if(keys.has())openScan(false);else confirmPair();}
+    void confirmPair(){
+        if(locked()){toast("Stop protection before changing the tag.");return;}
+        new AlertDialog.Builder(this).setTitle("Register protection tag?").setMessage("Use a blank, writable NTAG213, NTAG215 or NTAG216. Taghaven writes an encrypted app code. The same tag starts and stops protection."+(keys.has()?" This replaces your current tag.":""))
+            .setNegativeButton("Cancel",null).setPositiveButton("Continue",(dia,w)->openScan(true)).show();
     }
-    void openScan(int r,boolean pairing){
+    void openScan(boolean pairing){
         if(nfc==null){toast("This Android device has no NFC reader.");return;}
-        if(!nfc.isEnabled()){new AlertDialog.Builder(this).setTitle("Turn on NFC").setMessage("Enable NFC in Android Settings, then come back to scan.").setPositiveButton("NFC settings",(a,b)->startActivity(new Intent(android.provider.Settings.ACTION_NFC_SETTINGS))).setNegativeButton("Cancel",null).show();return;}
-        if(sheet!=null){sheet.dismiss();}
-        selected=r;register=pairing;generation++;listen();final Dialog q=new Dialog(this);sheet=q;
-        LinearLayout panel=col();panel.setBackground(shape(CARD,32,0));pad(panel,22,15,22,21);LinearLayout head=row();TextView x=action("×",false);x.setContentDescription("Close scanner");head.addView(x,new LinearLayout.LayoutParams(d(44),d(44)));TextView cap=txt("NFC scanner",16,FG,true);cap.setGravity(Gravity.CENTER);weight(head,cap);head.addView(new Space(this),new LinearLayout.LayoutParams(d(44),d(44)));add(panel,head,46);x.setOnClickListener(v->q.dismiss());
+        if(!nfc.isEnabled()){new AlertDialog.Builder(this).setTitle("Turn on NFC").setMessage("Enable NFC in Android Settings, then reopen the scanner.").setPositiveButton("NFC settings",(a,b)->startActivity(new Intent(android.provider.Settings.ACTION_NFC_SETTINGS))).setNegativeButton("Cancel",null).show();return;}
+        if(sheet!=null)sheet.dismiss();
+        final Scan session=new Scan(pairing);final Dialog q=new Dialog(this);sheet=q;scan=session;
+        LinearLayout panel=col();panel.setBackground(shape(CARD,32,0));pad(panel,22,15,22,21);LinearLayout head=row();TextView x=action("×",false);x.setContentDescription("Close scanner");head.addView(x,new LinearLayout.LayoutParams(d(44),d(44)));TextView cap=txt("NFC scanner",16,FG,true);cap.setGravity(Gravity.CENTER);weight(head,cap);head.addView(new Space(this),new LinearLayout.LayoutParams(d(44),d(44)));add(panel,head,46);x.setOnClickListener(v->{scan=null;q.dismiss();});
         gap(panel,24);Glyph g=new Glyph(true);LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(d(115),d(115));gl.gravity=Gravity.CENTER;panel.addView(g,gl);gap(panel,17);
-        scanTitle=txt(pairing?"Register "+TagKeys.role(r)+" tag":"Ready to scan",29,FG,true);scanTitle.setGravity(Gravity.CENTER);add(panel,scanTitle,-2);gap(panel,9);
-        scanBody=txt(pairing?"Hold the blank tag against the back of your phone.":r==0?"Hold your ON or OFF tag against the back of your phone.":"Hold your "+TagKeys.role(r)+" tag against the back of your phone.",15,MUTED,false);scanBody.setGravity(Gravity.CENTER);scanBody.setLineSpacing(d(3),1);add(panel,scanBody,-2);gap(panel,23);
+        scanTitle=txt(pairing?"Register your tag":"Ready to scan",29,FG,true);scanTitle.setGravity(Gravity.CENTER);add(panel,scanTitle,-2);gap(panel,9);
+        scanBody=txt(pairing?"Hold a blank writable NFC tag against the back of your phone.":"Lift your tag if it’s already touching, then hold it against the back of your phone.",15,MUTED,false);scanBody.setGravity(Gravity.CENTER);scanBody.setLineSpacing(d(3),1);add(panel,scanBody,-2);gap(panel,23);
         TextView wait=txt("●   Waiting for NFC",13,PALE,true);wait.setGravity(Gravity.CENTER);add(panel,wait,27);gap(panel,7);
         q.setContentView(panel);Window w=q.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.68f);}
-        q.setOnDismissListener(z->{if(sheet==q){sheet=null;register=false;selected=0;generation++;}});q.show();if(w!=null){w.setLayout(-1,-2);w.setNavigationBarColor(BG);}
+        q.setOnDismissListener(z->{if(sheet==q){sheet=null;if(scan==session)scan=null;}});q.show();if(w!=null){w.setLayout(-1,-2);w.setNavigationBarColor(BG);}
+        listen();if(!reader)scanError("Could not start the NFC reader. Check that NFC is on, then reopen the scanner.");
+        else ui.postDelayed(()->{if(scan==session&&!session.detected&&sheet==q)scanBody.setText("No tag detected yet. Hold one sticker at the NFC spot on the back of your phone. Keep other tags and metal away.");},5000);
     }
     void scanError(String msg){if(sheet!=null){scanBody.setText(msg+"\nLift the tag and try again.");}else toast(msg);}
     void tag(Tag t){
-        long now=SystemClock.elapsedRealtime();if(now-lastScan<1200||!reading.compareAndSet(false,true))return;lastScan=now;
-        ui.post(()->{
-            if(!foreground){reading.set(false);return;} final int gen=generation,expected=selected;final boolean pairing=sheet!=null&&register;
-            if(!pairing&&(manage&&sheet==null||vpnConsent||FilterVpn.busy())){reading.set(false);return;}
-            if(pairing&&locked()){reading.set(false);scanError("Stop protection before changing tags.");return;}
-            if(sheet!=null)scanBody.setText(pairing?"Writing encrypted key…":"Checking your tag…");
-            new Thread(()->{
-                int r=0;String error=null;
-                try{if(pairing){keys.write(t,expected);r=expected;}else{r=keys.read(t);if(r==0)error="Unregistered or invalid tag.";}}
-                catch(Exception e){error=e instanceof java.io.IOException&&e.getMessage()!=null?e.getMessage():"Could not read or verify this tag.";}
-                int result=r;String failure=error;
-                ui.post(()->{reading.set(false);
-                    if(pairing&&failure==null)store.log(TagKeys.role(result)+" registered");
-                    if(!foreground||gen!=generation)return;
-                    if(failure!=null){store.log(pairing?"Registration failed":"Tag rejected");scanError(failure);return;}
-                    if(!pairing&&expected>0&&result!=expected){store.log("Wrong tag for this scan");scanError("This is the "+TagKeys.role(result)+" tag. Scan the "+TagKeys.role(expected)+" tag instead.");return;}
-                    if(sheet!=null)sheet.dismiss();
-                    if(pairing){toast(TagKeys.role(result)+" tag registered.");if(manage)settings();else home();return;}
-                    handle(result);
-                });
-            },"taghaven-nfc").start();
-        });
+        Scan session=scan;
+        if(!foreground||session==null||!session.pairing&&SystemClock.elapsedRealtime()<lastAccepted+1200||!reading.compareAndSet(false,true))return;
+        session.detected=true;
+        // Android invokes the reader callback off the UI thread. Read/write the discovered tag
+        // now; avoid handing the tag through the UI queue and reconnecting with another tech.
+        ui.post(()->{if(scan==session&&sheet!=null)scanBody.setText(session.pairing?"Checking and writing the app code…":"Checking your tag…");});
+        String error=null;boolean again=false;TagKeys.Pairing pair=null;
+        try{
+            if(session.pairing){
+                if(session.pending==null){pair=keys.write(t);again=pair.rescan;if(again)session.pending=pair;}
+                else{pair=session.pending;keys.verify(t,pair);}
+            }else keys.check(t);
+        }catch(TagLostException e){error="The tag moved out of range. Hold it steady for longer.";}
+        catch(Exception e){error=e instanceof java.io.IOException&&e.getMessage()!=null?e.getMessage():"Could not read or verify the Taghaven code.";}
+        final String failure=error;final boolean rescan=again;final TagKeys.Pairing verified=pair;
+        ui.post(()->{try{
+            if(scan!=session||!foreground)return;
+            if(failure!=null){store.log(session.pairing?"Registration incomplete":"Tag rejected");scanError(failure);return;}
+            if(rescan){scanBody.setText("Code written. Lift the same tag and tap it again to verify registration.");return;}
+            if(session.pairing){
+                if(locked()){scanError("Stop protection before changing the tag.");return;}
+                try{keys.save(verified);}catch(java.io.IOException e){scanError(e.getMessage());return;}
+                store.log("Protection tag registered");
+            }
+            lastAccepted=SystemClock.elapsedRealtime();scan=null;if(sheet!=null)sheet.dismiss();
+            if(session.pairing){toast("One tag registered for ON and OFF.");if(manage)settings();else home();}
+            else toggleProtection();
+        }finally{reading.set(false);}});
     }
-    void handle(int role){
-        if(role==TagKeys.OFF){
-            if(store.left()>0){store.log("OFF declined · Strict Mode");toast("Strict Mode is locked for "+remaining()+".");}
-            else if(!FilterVpn.running){store.log("OFF scanned");toast(FilterVpn.OFF.equals(FilterVpn.state)?"Protection is already off.":"The VPN stop has not been verified.");}
-            else{store.log("OFF scanned");startService(new Intent(this,FilterVpn.class).setAction(FilterVpn.DOWN));}
-            updateHome();return;
+    void toggleProtection(){
+        if(vpnConsent){toast("Finish the Android VPN prompt first.");return;}
+        switch(TagCode.action(FilterVpn.running,FilterVpn.busy(),FilterVpn.currentOn(),store.left())){
+            case TagCode.WAIT:toast("Wait for the VPN to finish checking protection.");return;
+            case TagCode.LOCKED:store.log("Stop declined · Strict Mode");toast("Strict Mode is locked for "+remaining()+".");updateHome();return;
+            case TagCode.STOP:
+                store.log("Protection tag · stop requested");
+                try{startService(new Intent(this,FilterVpn.class).setAction(FilterVpn.DOWN));}catch(Exception e){toast("Android could not request a VPN stop.");}
+                updateHome();return;
+            default:store.log("Protection tag · start requested");
         }
-        store.log("ON scanned");if(FilterVpn.running){toast(FilterVpn.currentOn()?"Protection is already active.":"Filtering is already starting or reconnecting.");return;}
-        if(!keys.has(TagKeys.OFF)){toast("Register an OFF tag before starting protection.");return;}
         try{
             Intent permission=VpnService.prepare(this);
             if(permission!=null){vpnConsent=true;startActivityForResult(permission,42);}else startFilter();
@@ -155,8 +174,8 @@ public final class MainActivity extends Activity {
         LinearLayout nav=row();TextView close=action("×",false);close.setContentDescription("Close settings");nav.addView(close,new LinearLayout.LayoutParams(d(44),d(44)));close.setOnClickListener(v->home());weight(nav,new Space(this));add(root,nav,55);
         ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);root.addView(sv,new LinearLayout.LayoutParams(-1,0,1));content=col();pad(content,0,8,0,15);sv.addView(content);
         TextView title=txt("Settings",34,FG,true);title.setLetterSpacing(-.04f);add(content,title,-2);gap(content,15);
-        if(locked()){TextView lock=txt(store.left()>0?"Strict Mode is locked for "+remaining()+". If the VPN disconnects, scan ON to restore it.":"Stop protection before editing tags or the protection level.",14,0xffffb478,false);pad(lock,16,13,16,13);lock.setBackground(shape(ROW,20,0));add(content,lock,-2);gap(content,18);}
-        label("Physical keys");LinearLayout tags=group();setting(tags,"Activation tag",keys.label(TagKeys.ON),()->confirmPair(TagKeys.ON));rule(tags);setting(tags,"Deactivation tag",keys.label(TagKeys.OFF),()->confirmPair(TagKeys.OFF));gap(content,20);
+        if(locked()){TextView lock=txt(store.left()>0?"Strict Mode is locked for "+remaining()+". If the VPN disconnects, scan your tag to restore it.":"Stop protection before editing tags or the protection level.",14,0xffffb478,false);pad(lock,16,13,16,13);lock.setBackground(shape(ROW,20,0));add(content,lock,-2);gap(content,18);}
+        label("Physical key");LinearLayout tags=group();setting(tags,keys.has()?"Change protection tag":"Register protection tag",keys.label(),this::confirmPair);gap(content,20);
         label("Protection");LinearLayout modes=group();setting(modes,"Protection level",store.levelName(),this::levels);rule(modes);setting(modes,"Strict Mode",store.hours()==0?"Off":store.hours()+" h",this::strict);gap(content,20);
         label("Support");LinearLayout help=group();setting(help,"Filter database",updating?"Updating…":"Update",this::database);rule(help);setting(help,"Emergency recovery",null,this::emergency);
         gap(content,17);TextView hint=txt("Taghaven filters system DNS. It cannot inspect encrypted page content or control apps using their own DNS.",12,MUTED,false);pad(hint,3,0,3,0);add(content,hint,-2);
@@ -170,7 +189,7 @@ public final class MainActivity extends Activity {
         int[] hours={0,1,4,12,24,72};String[] labels={"Off","1 hour","4 hours","12 hours","24 hours","72 hours"};
         new AlertDialog.Builder(this).setTitle("Strict Mode commitment").setItems(labels,(q,i)->{
             if(hours[i]==0){if(!locked()){store.p.edit().putInt("hours",0).apply();settings();}return;}
-            new AlertDialog.Builder(this).setTitle("Commit for "+labels[i]+"?").setMessage("The next verified ON scan starts your timer. The OFF tag is ignored until it ends. The timer does not stop filtering by itself. Android still lets the device owner disconnect the VPN in an emergency.")
+            new AlertDialog.Builder(this).setTitle("Commit for "+labels[i]+"?").setMessage("The timer starts when filtering is verified. Your tag can’t stop protection until the timer ends. The timer does not stop filtering by itself. Android still lets the device owner disconnect the VPN in an emergency.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(a,b)->{if(!locked()){store.p.edit().putInt("hours",hours[i]).apply();settings();}}).show();
         }).setNegativeButton("Cancel",null).show();
     }
@@ -180,7 +199,7 @@ public final class MainActivity extends Activity {
                 updating=true;settings();new Thread(()->{String msg;try{int n=store.update();msg="Database updated · "+n+" domains.";}catch(Exception e){msg="Update failed. The previous database is still available.";}String out=msg;ui.post(()->{updating=false;if(!isDestroyed()){toast(out);if(manage)settings();else home();}});},"taghaven-database").start();}).show();
     }
     void emergency(){new AlertDialog.Builder(this).setTitle("Emergency recovery")
-        .setMessage("If the filter interrupts essential access or the OFF tag is lost, open Android Settings → Network & internet → VPN → Taghaven, then disconnect the VPN. This stops filtering at the operating-system level. The commitment remains in the app: scan ON to restore protection. If the phone restarts during Strict Mode, scan ON; the full commitment restarts because elapsed time across a reboot cannot be trusted. Use this feature only on a device you control.")
+        .setMessage("If the filter interrupts essential access or your protection tag is lost, open Android Settings → Network & internet → VPN → Taghaven, then disconnect the VPN. This stops filtering at the operating-system level. The commitment remains in the app: scan your tag to restore protection. If the phone restarts during Strict Mode, scan your tag; the full commitment restarts because elapsed time across a reboot cannot be trusted. Use this feature only on a device you control.")
         .setNegativeButton("Close",null).setPositiveButton("Open VPN settings",(a,b)->{try{startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));}catch(Exception e){toast("Open VPN from Android Settings.");}}).show();}
     @Override public void onBackPressed(){if(manage)home();else super.onBackPressed();}
     final class Glyph extends View {

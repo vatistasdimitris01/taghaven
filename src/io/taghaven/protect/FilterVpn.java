@@ -46,7 +46,7 @@ public final class FilterVpn extends VpnService {
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i!=null&&DOWN.equals(i.getAction())){
-            if(store.left()>0){detail="Strict Mode blocked the OFF tag.";if(!running)stopSelf();return START_NOT_STICKY;}
+            if(store.left()>0){detail="Strict Mode blocked the stop request.";if(!running)stopSelf();return START_NOT_STICKY;}
             if(running)shutdown(true,"DNS filtering stopped.");else stopSelf();return START_NOT_STICKY;
         }
         if(i==null||!UP.equals(i.getAction())){if(!running)stopSelf();return START_NOT_STICKY;}
