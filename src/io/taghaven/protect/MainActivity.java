@@ -21,14 +21,16 @@ public final class MainActivity extends Activity {
     LinearLayout root,content; TextView status,sub,bar,seen,level,clock; CalendarView calendar; Glyph badge;
     Dialog sheet; TextView scanTitle,scanBody;
     volatile boolean foreground;
-    boolean reader,updating,vpnConsent,manage=false;
+    boolean reader,updating,vpnConsent,stopConsent,manage=false;
     volatile Scan scan;
     volatile long lastAccepted;
     static final class Scan {
-        final boolean pairing;
+        final boolean pairing,compatibility;
+        volatile byte[] firstId;
+        volatile long firstTap;
         volatile TagKeys.Pairing pending;
         volatile boolean detected;
-        Scan(boolean pairing){this.pairing=pairing;}
+        Scan(boolean pairing,boolean compatibility){this.pairing=pairing;this.compatibility=compatibility;}
     }
 
     @Override public void onCreate(Bundle b){super.onCreate(b);store=new Store(this);keys=new TagKeys(store);nfc=NfcAdapter.getDefaultAdapter(this);
@@ -97,22 +99,31 @@ public final class MainActivity extends Activity {
         seen.setText(store.interaction());level.setText(store.levelName()+(left>0?" · Strict":""));calendar.refreshCells();
     }
     final Runnable refresh=new Runnable(){public void run(){if(!foreground)return;listen();updateHome();ui.postDelayed(this,1000);}};
-    boolean locked(){return store.left()>0||FilterVpn.running||FilterVpn.busy()||vpnConsent;}
-    void scanOrPair(){if(keys.has())openScan(false);else confirmPair();}
+    boolean locked(){return store.left()>0||FilterVpn.running||FilterVpn.busy()||vpnConsent||stopConsent;}
+    void scanOrPair(){if(keys.has())openScan(false,keys.compatibility());else confirmPair();}
     void confirmPair(){
         if(locked()){toast("Stop protection before changing the tag.");return;}
-        new AlertDialog.Builder(this).setTitle("Register protection tag?").setMessage("Use a blank, writable NTAG213, NTAG215 or NTAG216. Taghaven writes an encrypted app code. The same tag starts and stops protection."+(keys.has()?" This replaces your current tag.":""))
-            .setNegativeButton("Cancel",null).setPositiveButton("Continue",(dia,w)->openScan(true)).show();
+        new AlertDialog.Builder(this).setTitle("Register protection tag?").setMessage("Taghaven can write an encrypted code to a compatible blank tag. If your sticker can’t be written to, you can pair its ID instead. The same tag starts and stops protection."+(keys.has()?" This replaces your current tag.":""))
+            .setNegativeButton("Cancel",null).setPositiveButton("Write app code",(dia,w)->openScan(true,false))
+            .setNeutralButton("Use tag ID",(dia,w)->confirmCompatibility()).show();
     }
-    void openScan(boolean pairing){
+    KeyguardManager screenLock(){return (KeyguardManager)getSystemService(KEYGUARD_SERVICE);}
+    void confirmCompatibility(){
+        if(locked()){toast("Stop protection before changing the tag.");return;}
+        if(!screenLock().isDeviceSecure()){toast("Set a screen lock in Android Settings before using tag ID pairing.");return;}
+        new AlertDialog.Builder(this).setTitle("Pair without writing?")
+            .setMessage("This won’t change the sticker. Tag IDs can be copied, so you’ll also confirm your Android screen lock when turning protection off.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Pair tag ID",(a,b)->openScan(true,true)).show();
+    }
+    void openScan(boolean pairing,boolean compatibility){
         if(nfc==null){toast("This Android device has no NFC reader.");return;}
         if(!nfc.isEnabled()){new AlertDialog.Builder(this).setTitle("Turn on NFC").setMessage("Enable NFC in Android Settings, then reopen the scanner.").setPositiveButton("NFC settings",(a,b)->startActivity(new Intent(android.provider.Settings.ACTION_NFC_SETTINGS))).setNegativeButton("Cancel",null).show();return;}
         if(sheet!=null)sheet.dismiss();
-        final Scan session=new Scan(pairing);final Dialog q=new Dialog(this);sheet=q;scan=session;
+        final Scan session=new Scan(pairing,compatibility);final Dialog q=new Dialog(this);sheet=q;scan=session;
         LinearLayout panel=col();panel.setBackground(shape(CARD,32,0));pad(panel,22,15,22,21);LinearLayout head=row();TextView x=action("×",false);x.setContentDescription("Close scanner");head.addView(x,new LinearLayout.LayoutParams(d(44),d(44)));TextView cap=txt("NFC scanner",16,FG,true);cap.setGravity(Gravity.CENTER);weight(head,cap);head.addView(new Space(this),new LinearLayout.LayoutParams(d(44),d(44)));add(panel,head,46);x.setOnClickListener(v->{scan=null;q.dismiss();});
         gap(panel,24);Glyph g=new Glyph(true);LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(d(115),d(115));gl.gravity=Gravity.CENTER;panel.addView(g,gl);gap(panel,17);
         scanTitle=txt(pairing?"Register your tag":"Ready to scan",29,FG,true);scanTitle.setGravity(Gravity.CENTER);add(panel,scanTitle,-2);gap(panel,9);
-        scanBody=txt(pairing?"Hold a blank writable NFC tag against the back of your phone.":"Lift your tag if it’s already touching, then hold it against the back of your phone.",15,MUTED,false);scanBody.setGravity(Gravity.CENTER);scanBody.setLineSpacing(d(3),1);add(panel,scanBody,-2);gap(panel,23);
+        scanBody=txt(pairing?(compatibility?"Hold one sticker against the back of your phone. You’ll scan it twice; nothing is written.":"Hold a blank writable NFC tag against the back of your phone."):"Lift your tag if it’s already touching, then hold it against the back of your phone.",15,MUTED,false);scanBody.setGravity(Gravity.CENTER);scanBody.setLineSpacing(d(3),1);add(panel,scanBody,-2);gap(panel,23);
         TextView wait=txt("●   Waiting for NFC",13,PALE,true);wait.setGravity(Gravity.CENTER);add(panel,wait,27);gap(panel,7);
         q.setContentView(panel);Window w=q.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.BOTTOM);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.68f);}
         q.setOnDismissListener(z->{if(sheet==q){sheet=null;if(scan==session)scan=null;}});q.show();if(w!=null){w.setLayout(-1,-2);w.setNavigationBarColor(BG);}
@@ -126,10 +137,17 @@ public final class MainActivity extends Activity {
         session.detected=true;
         // Android invokes the reader callback off the UI thread. Read/write the discovered tag
         // now; avoid handing the tag through the UI queue and reconnecting with another tech.
-        ui.post(()->{if(scan==session&&sheet!=null)scanBody.setText(session.pairing?"Checking and writing the app code…":"Checking your tag…");});
+        ui.post(()->{if(scan==session&&sheet!=null)scanBody.setText(session.pairing&&!session.compatibility?"Checking and writing the app code…":"Checking your tag…");});
         String error=null;boolean again=false;TagKeys.Pairing pair=null;
         try{
-            if(session.pairing){
+            if(session.compatibility){
+                if(session.pairing){
+                    byte[] id=TagKeys.compatibilityId(t);
+                    if(session.firstId==null){session.firstId=id;session.firstTap=SystemClock.elapsedRealtime();again=true;}
+                    else if(SystemClock.elapsedRealtime()-session.firstTap<750){again=true;}
+                    else if(!TagIdentifier.repeats(session.firstId,id))throw new java.io.IOException("The two scans didn’t match. Tap the first sticker again, or cancel and restart pairing.");
+                }else keys.checkCompatibility(t);
+            }else if(session.pairing){
                 if(session.pending==null){pair=keys.write(t);again=pair.rescan;if(again)session.pending=pair;}
                 else{pair=session.pending;keys.verify(t,pair);}
             }else keys.check(t);
@@ -139,26 +157,26 @@ public final class MainActivity extends Activity {
         ui.post(()->{try{
             if(scan!=session||!foreground)return;
             if(failure!=null){store.log(session.pairing?"Registration incomplete":"Tag rejected");scanError(failure);return;}
-            if(rescan){scanBody.setText("Code written. Lift the same tag and tap it again to verify registration.");return;}
+            if(rescan){scanBody.setText(session.compatibility?"Lift the sticker, wait a moment, then tap it again to confirm its ID.":"Code written. Lift the same tag and tap it again to verify registration.");return;}
             if(session.pairing){
                 if(locked()){scanError("Stop protection before changing the tag.");return;}
-                try{keys.save(verified);}catch(java.io.IOException e){scanError(e.getMessage());return;}
+                try{if(session.compatibility)keys.saveCompatibility(session.firstId);else keys.save(verified);}catch(java.io.IOException e){scanError(e.getMessage());return;}
                 store.log("Protection tag registered");
             }
             lastAccepted=SystemClock.elapsedRealtime();scan=null;if(sheet!=null)sheet.dismiss();
             if(session.pairing){toast("One tag registered for ON and OFF.");if(manage)settings();else home();}
-            else toggleProtection();
+            else toggleProtection(session.compatibility);
         }finally{reading.set(false);}});
     }
-    void toggleProtection(){
+    void toggleProtection(boolean compatibility){
+        if(stopConsent)return;
         if(vpnConsent){toast("Finish the Android VPN prompt first.");return;}
         switch(TagCode.action(FilterVpn.running,FilterVpn.busy(),FilterVpn.currentOn(),store.left())){
             case TagCode.WAIT:toast("Wait for the VPN to finish checking protection.");return;
             case TagCode.LOCKED:store.log("Stop declined · Strict Mode");toast("Strict Mode is locked for "+remaining()+".");updateHome();return;
             case TagCode.STOP:
-                store.log("Protection tag · stop requested");
-                try{startService(new Intent(this,FilterVpn.class).setAction(FilterVpn.DOWN));}catch(Exception e){toast("Android could not request a VPN stop.");}
-                updateHome();return;
+                if(compatibility){confirmStopWithScreenLock();return;}
+                requestFilterStop();return;
             default:store.log("Protection tag · start requested");
         }
         try{
@@ -166,8 +184,28 @@ public final class MainActivity extends Activity {
             if(permission!=null){vpnConsent=true;startActivityForResult(permission,42);}else startFilter();
         }catch(Exception e){vpnConsent=false;toast("Android could not request VPN access.");}
     }
+    void confirmStopWithScreenLock(){
+        try{
+            KeyguardManager lock=screenLock();
+            Intent i=lock.isDeviceSecure()?lock.createConfirmDeviceCredentialIntent("Stop protection?","Confirm your Android screen lock to turn protection off."):null;
+            if(i==null){toast("A screen lock is required to stop protection with this tag.");return;}
+            stopConsent=true;startActivityForResult(i,43);
+        }catch(Exception e){stopConsent=false;toast("Android could not open screen-lock confirmation.");}
+    }
+    void requestFilterStop(){
+        if(TagCode.action(FilterVpn.running,FilterVpn.busy(),FilterVpn.currentOn(),store.left())!=TagCode.STOP){
+            toast(store.left()>0?"Strict Mode is locked for "+remaining()+".":"Protection is no longer ready to stop.");return;
+        }
+        store.log("Protection tag · stop requested");
+        try{startService(new Intent(this,FilterVpn.class).setAction(FilterVpn.DOWN));}catch(Exception e){toast("Android could not request a VPN stop.");}
+        updateHome();
+    }
     void startFilter(){try{startForegroundService(new Intent(this,FilterVpn.class).setAction(FilterVpn.UP));}catch(Exception ex){toast("Android blocked the VPN start.");}}
-    @Override protected void onActivityResult(int request,int result,Intent i){super.onActivityResult(request,result,i);if(request==42){vpnConsent=false;if(result==RESULT_OK)startFilter();else toast("VPN permission denied. Protection is off.");}}
+    @Override protected void onActivityResult(int request,int result,Intent i){
+        super.onActivityResult(request,result,i);
+        if(request==42){vpnConsent=false;if(result==RESULT_OK)startFilter();else toast("VPN permission denied. Protection is off.");}
+        if(request==43){boolean confirmed=stopConsent&&result==RESULT_OK;stopConsent=false;if(confirmed&&keys.compatibility())requestFilterStop();}
+    }
     String remaining(){long m=(store.left()+59999)/60000;return m/60>0?(m/60)+"h "+(m%60)+"m":m+"m";}
     void settings(){
         manage=true;root=col();root.setBackgroundColor(CARD);pad(root,16,4,16,0);setContentView(root);

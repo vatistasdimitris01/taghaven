@@ -44,6 +44,12 @@ public class Checks {
     yes(TagCode.action(true,false,true,5000)==TagCode.LOCKED,"strict blocks stop");
     yes(TagCode.action(true,false,true,0)==TagCode.STOP,"same tag stops after expiry");
     yes(TagCode.action(true,true,true,0)==TagCode.WAIT&&TagCode.action(true,false,false,0)==TagCode.WAIT,"no toggle during transition or without proof");
+    byte[] shortUid={1,2,3,4},randomId={8,2,3,4};
+    yes(TagIdentifier.repeats(shortUid,shortUid.clone())&&TagIdentifier.repeats(uid,uid.clone()),"two identical eligible discoveries");
+    yes(!TagIdentifier.repeats(uid,other)&&!TagIdentifier.eligible(randomId)&&!TagIdentifier.eligible(null)&&!TagIdentifier.eligible(new byte[0]),"reject differing, random and absent identifiers");
+    yes(TagIdentifier.eligible(new byte[10])&&!TagIdentifier.eligible(new byte[5]),"valid NFC-A identifier lengths");
+    byte[] fingerprint=TagIdentifier.fingerprint(shortUid);
+    yes(TagIdentifier.matches(shortUid,fingerprint)&&!TagIdentifier.matches(uid,fingerprint)&&!TagIdentifier.matches(randomId,fingerprint),"registered NFC-A identifier only");
     byte[] hdr=new byte[16];hdr[12]=(byte)0xe1;hdr[13]=0x10;hdr[14]=0x12;
     byte[] ver={0,4,4,2,1,0,0x0f,3};
     yes(Type2Layout.limit(ver)==144&&Type2Layout.capacity(hdr,144,true)==144,"verified NTAG213 bounds");
@@ -65,6 +71,6 @@ public class Checks {
     hdr[15]=0;hdr[14]=(byte)0xff;
     refuses(()->Type2Layout.capacity(hdr,144,true),"invalid capacity cannot reach lock or config memory");
     refuses(()->Type2Layout.frame(ndef,80),"insufficient memory rejects before first write");
-    System.out.println("DNS, commitment, NFC-code authentication and one-tag action and Type 2 layout checks passed.");
+    System.out.println("DNS, commitment, NFC-code authentication and one-tag action and compatibility ID and Type 2 layout checks passed.");
  }
 }

@@ -19,8 +19,24 @@ final class TagKeys {
     static String enc(byte[] b){return Base64.encodeToString(b,Base64.NO_WRAP);}
     static byte[] dec(String s){return Base64.decode(s,Base64.NO_WRAP);}
     int role(){return store.p.contains("hash3")?TagCode.TOGGLE:TagCode.LEGACY_ON;}
-    boolean has(){return store.p.contains("hash"+role());}
-    String label(){return has()?(role()==TagCode.LEGACY_ON?"Registered · original ON tag":"Registered · ON & OFF"):"Not registered";}
+    static final String UID_PAIR="nfc_a_compatibility_fingerprint";
+    boolean compatibility(){return store.p.contains(UID_PAIR);}
+    boolean has(){return compatibility()||store.p.contains("hash"+role());}
+    static byte[] compatibilityId(Tag tag)throws IOException{
+        byte[] id=tag.getId();
+        if(NfcA.get(tag)==null||!TagIdentifier.eligible(id))
+            throw new IOException("This scan didn’t provide a usable NFC-A identifier. Try the encrypted-code scan or a different tag.");
+        return id.clone();
+    }
+    void saveCompatibility(byte[] id)throws IOException{
+        if(!store.p.edit().putString(UID_PAIR,enc(TagIdentifier.fingerprint(id))).remove("hash3").remove("uid3").remove("hash1").remove("uid1").remove("model1").remove("hash2").remove("uid2").remove("model2").commit())
+            throw new IOException("Pairing couldn’t be saved. Try again.");
+    }
+    void checkCompatibility(Tag tag)throws IOException{
+        if(!TagIdentifier.matches(compatibilityId(tag),dec(store.p.getString(UID_PAIR,""))))
+            throw new IOException("This isn’t the tag registered on this phone.");
+    }
+    String label(){return compatibility()?"Registered · tag ID only":has()?(role()==TagCode.LEGACY_ON?"Registered · original ON tag":"Registered · ON & OFF"):"Not registered";}
     static byte[] uid(Tag tag){byte[] id=tag.getId();return NfcA.get(tag)!=null&&id!=null&&id.length==7?id:null;}
     static synchronized SecretKey key(boolean create)throws Exception{
         KeyStore k=KeyStore.getInstance("AndroidKeyStore");k.load(null);
@@ -85,10 +101,13 @@ final class TagKeys {
     void verify(Tag t,Pairing p)throws Exception{
         if(!Arrays.equals(uid(t),p.uid))throw new IOException("Scan the same tag again to finish registration.");
         Ndef n=ndef(t);
-        if(n==null||!Arrays.equals(live(n),p.payload))throw new IOException("Could not verify the new code. Cancel and register the tag again.");
+        byte[] found;
+        if(n!=null)found=live(n);
+        else try(Type2Tag raw=new Type2Tag(t,false)){found=payload(raw.read());}
+        if(!Arrays.equals(found,p.payload))throw new IOException("Could not verify the new code. Cancel and register the tag again.");
     }
     void save(Pairing pair)throws IOException{
-        if(!store.p.edit().putString("hash3",enc(pair.hash)).putString("uid3",enc(pair.uid)).remove("hash1").remove("uid1").remove("model1").remove("hash2").remove("uid2").remove("model2").commit())throw new IOException("Pairing couldn’t be saved. Try again.");
+        if(!store.p.edit().remove(UID_PAIR).putString("hash3",enc(pair.hash)).putString("uid3",enc(pair.uid)).remove("hash1").remove("uid1").remove("model1").remove("hash2").remove("uid2").remove("model2").commit())throw new IOException("Pairing couldn’t be saved. Try again.");
     }
     void check(Tag t)throws Exception{
         byte[] id=uid(t);int role=role();

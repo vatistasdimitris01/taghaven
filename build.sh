@@ -19,5 +19,5 @@ if [ ! -f "$KEYSTORE" ]; then
  keytool -genkeypair -storetype PKCS12 -keystore "$KEYSTORE" -storepass "${TAGHAVEN_STOREPASS:-android}" -alias taghaven -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Taghaven Sideload, O=Taghaven' >/dev/null 2>&1
 fi
 if [ -z "${TAGHAVEN_STOREPASS:-}" ]; then export TAGHAVEN_STOREPASS=android; fi
-"$B/apksigner" sign --ks "$KEYSTORE" --ks-pass env:TAGHAVEN_STOREPASS --ks-key-alias taghaven --out "$OUT/Taghaven-0.2.1.apk" "$OUT/aligned.apk"
-"$B/apksigner" verify --print-certs "$OUT/Taghaven-0.2.1.apk"
+"$B/apksigner" sign --ks "$KEYSTORE" --ks-pass env:TAGHAVEN_STOREPASS --ks-key-alias taghaven --out "$OUT/Taghaven-0.2.2.apk" "$OUT/aligned.apk"
+"$B/apksigner" verify --print-certs "$OUT/Taghaven-0.2.2.apk"

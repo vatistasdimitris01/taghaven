@@ -27,7 +27,7 @@ final class Type2Tag implements AutoCloseable {
     }
     static IOException incompatible(Tag t){
         String tech=Arrays.toString(t.getTechList()).replace("android.nfc.tech.","");
-        return new IOException("No writable NDEF interface for this tag. Detected: "+tech+". Use a blank, writable NTAG213, 215 or 216.");
+        return new IOException("No compatible NFC data interface found. Detected: "+tech+". For a detected NFC-A sticker, try Use tag ID during registration.");
     }
     private byte[] readAll()throws IOException {
         byte[] result=new byte[capacity];

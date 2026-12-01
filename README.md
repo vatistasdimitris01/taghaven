@@ -1,15 +1,15 @@
 # Taghaven · Android NFC protection
 
-A native Android 8.0+ APK for a phone you control. Use an NFC-capable phone and one writable NTAG213, NTAG215 or NTAG216 tag. Taghaven is independent of FoQos; the dashboard and settings take visual inspiration from the supplied FoQos reference images.
+A native Android 8.0+ APK for a phone you control. Use an NFC-capable phone and one tag. Writable NTAG213, NTAG215 and NTAG216 support encrypted pairing; other NFC-A stickers may support read-only tag ID pairing. Taghaven is independent of FoQos; the dashboard and settings take visual inspiration from the supplied FoQos reference images.
 
 ## First use
 
 1. Install the signed APK on Android. If asked, allow APK installs for the app that opened the file. iPhone cannot install Android APKs.
-2. Open Taghaven and tap **Protection tag → Continue**. Hold one blank, writable tag against the back of the unlocked phone. Leave it in place until Taghaven reads the encrypted code back. If prompted to verify after formatting, lift and tap the same tag again. If Android reports the tag cannot be written, try an NDEF-formatted tag. Scan only one sticker at a time, away from the other stickers and metal surfaces. Remove a thick or metal case if tags are not detected. An unformatted tag, a read-only tag, a tag with unrelated NFC data, and a tag that moves away mid-read can require different next steps; the scanner reports what Android was able to detect.
+2. Open Taghaven and tap **Protection tag**. Choose **Write app code** to enroll a blank writable tag, or **Use tag ID** if Android sees your NFC-A sticker but cannot write to it. For tag ID pairing, confirm the warning, then scan the same sticker twice, lifting it between scans. Keep other tags and metal away. This mode writes nothing to the sticker and requires an Android screen lock. For encrypted pairing, keep the tag steady until the write has been verified. If prompted to verify after formatting, lift and scan the same tag again.
 3. Tap **Scan NFC tag**, then hold the registered tag against the phone to start protection. Accept Android’s VPN prompt the first time. **ACTIVE** appears only after Android reports the VPN DNS route and a blocked lookup and a normal lookup both pass through it.
-4. To stop, open the same scanner and tap the same tag. The app waits for Android to remove the route and for the packet reader to exit before reporting **INACTIVE**. Strict Mode blocks stopping until the commitment ends. A tag already against the phone must be removed before a new scan.
+4. To stop, open the same scanner and tap the same tag. With tag ID pairing, Android then asks you to confirm your screen lock. The app waits for Android to remove the route and for the packet reader to exit before reporting **INACTIVE**. Strict Mode blocks stopping until the commitment ends. A tag already against the phone must be removed before a new scan.
 
-Upgrading from 0.1.0: your original registered **ON** tag can now start and stop protection; the separate **OFF** tag is no longer accepted. If you'd rather use a new tag, re-pair it from Settings after the VPN stops and any commitment ends. The app stays foreground-only for NFC control.
+Upgrading from 0.1.0: your original registered **ON** tag can now start and stop protection; the separate **OFF** tag is no longer accepted. If you'd rather use a new tag, re-pair it from Settings after the VPN stops and any commitment ends. Existing encrypted tags still work with no re-pairing. The app stays foreground-only for NFC control.
 
 ## What it filters
 
@@ -27,8 +27,12 @@ If the tag is lost or you urgently need unfiltered network access: open **Androi
 
 ## Tag security
 
-Registration requires explicit confirmation. The phone generates a random 128-bit token and writes an app-specific MIME-type NFC record holding only AES-256-GCM ciphertext and a nonce. The AES key remains in the Android Keystore. The envelope is bound to the physical tag UID, and the phone retains only a hash of the registered token. Re-pairing invalidates the previous credential. Taghaven uses Android’s NDEF read/write interface first. When Android only exposes NFC-A, it can recognize NTAG213/215/216 directly and write the same NDEF record to an empty sticker with a standard writable capability container. This fallback refuses unknown chips, locked tags, nonstandard layouts, and existing data; it never rewrites the capability container or lock/config pages. A sticker without the standard formatting still needs an NDEF-capable formatter or a replacement. Each foreground scanner session accepts one verified tap. There is no public NFC deep-link that can toggle protection. NTAG21x tags are not hardware security keys: a device emulating both the UID and the stored NFC record can impersonate a paired tag. Do not share tags used as control keys.
+Registration requires explicit confirmation. The phone generates a random 128-bit token and writes an app-specific MIME-type NFC record holding only AES-256-GCM ciphertext and a nonce. The AES key remains in the Android Keystore. The envelope is bound to the physical tag UID, and the phone retains only a hash of the registered token. Re-pairing invalidates the previous credential. Taghaven uses Android’s NDEF read/write interface first. When Android only exposes NFC-A, it can recognize NTAG213/215/216 directly and write the same NDEF record to an empty sticker with a standard writable capability container. This fallback refuses unknown chips, locked tags, nonstandard layouts, and existing data; it never rewrites the capability container or lock/config pages. A sticker without standard formatting may need NDEF formatting for encrypted pairing; do not format a tag if it contains data you want to keep. Each foreground scanner session accepts one verified tap. There is no public NFC deep-link that can toggle protection. NTAG21x tags are not hardware security keys: a device emulating both the UID and the stored NFC record can impersonate a paired tag. Do not share tags used as control keys.
 
+
+Compatibility pairing is a separate, explicitly selected, read-only mode, based on Android’s reported NFC-A identifier. It requires two matching scans and rejects missing identifiers and the standard NFC-A random-ID marker. A match on two scans does not guarantee the identifier will stay stable. The phone stores a local fingerprint, but the identifier is public and can be copied, and a copy may start protection. Stopping in this mode requires confirmation of the Android screen lock in addition to the scan, and Strict Mode still blocks in-app stopping before the commitment expires. Switching pairing modes replaces the phone’s previous registration; it does not erase the previous tag.
+
+The fallback design was informed by [Switchly’s UID-pairing release notes](https://release.saltyy.at/), [TapBlok’s NDEF writer](https://github.com/cajdata/TapBlok/blob/HEAD/app/src/main/java/com/cj/tapblok/NfcWriteActivity.kt) and the [Android Tag API](https://developer.android.com/reference/android/nfc/Tag#getId()).
 ## Build and verify
 
 Dependencies: JDK 17, Google Android SDK platform 35 and build-tools 35.0.0. No Gradle or third-party app libraries required.
@@ -44,6 +48,6 @@ The bundled adult-domain list is the [StevenBlack/hosts porn-only extension](htt
 
 ## Release status
 
-[Download Taghaven 0.2.1 for Android](https://github.com/vatistasdimitris01/taghaven/releases/download/v0.2.1/Taghaven-0.2.1.apk).
+[Download Taghaven 0.2.2 for Android](https://github.com/vatistasdimitris01/taghaven/releases/download/v0.2.2/Taghaven-0.2.2.apk).
 
 This is a test build. The APK signature and host-side DNS, NFC-code and commitment checks passed. Physical NFC enrollment and filtering through an Android VPN must still be tested on your phone before relying on this app.
